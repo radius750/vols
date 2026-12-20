@@ -48,6 +48,10 @@ const COL=['#1769ff','#ff8a00','#19a64a','#8b5a2b','#8d979c','#ffffff','#e5252a'
 const CN=['синий','оранжевый','зелёный','коричневый','серый','белый','красный','чёрный','жёлтый','фиолетовый','розовый','бирюзовый','натуральный','оливковый','бежевый','салатный'];
 const PRE={iec:[0,1,2,3,4,5,6,7,8,9,10,11],sng:[6,2,0,8,5,4,3,9,1,7,10,11],none:[12]};
 const LOSS={2:3.7,4:7.3,8:10.5,16:13.7,32:17.1};
+/* асимметричные делители 1x2: u = доля меньшего выхода (OUT 1) в процентах, OUT 2 получает 100-u; потери = идеал + 0.5 дБ */
+const UNEQ=[5,10,15,20,25,30,35,40,45],uShare=(z,j)=>j===1?z.u:100-z.u;
+const splLoss=(z,j)=>z.u?+(-10*Math.log10(uShare(z,j)/100)+.5).toFixed(1):LOSS[z.n];
+const splName=z=>z.u?z.u+'/'+(100-z.u):'1x'+z.n;
 let S={nodes:[],cables:[],spl:[],links:[],notes:{}},idb,tab=1,kbak,cur=null,sel=null,map,pmap,mview,add='',draft,knee='',attId='',q='',ptag='ДО';
 const tx=(s,m,fn)=>new Promise((ok,no)=>{const t=idb.transaction(s,m),r=fn(t);t.oncomplete=()=>ok(r&&r.result);t.onerror=t.onabort=()=>no(t.error)});
 const SU=[],SR=[];let slast='',ssig='';
@@ -62,7 +66,7 @@ const lvTxt=v=>`<span style="color:${v<-27?'#ff6b6b':v<-25?'#ffd23f':'#7fe08a'}"
 const lvCol=v=>v<-27?'#ff6b6b':v<-25?'#ffd23f':'#7fe08a';
 /* последний делитель: ни один его выход не сварен со входом другого делителя */
 const lastSpl=z=>!S.links.some(l=>l.node===z.node&&[[l.a,l.b],[l.b,l.a]].some(([x,y])=>x.startsWith(z.id+':')&&+x.split(':')[1]>0&&y.endsWith(':0')&&S.spl.some(o=>o.id===y.split(':')[0])));
-const splOut=z=>{if(!lastSpl(z))return null;const v=LV[z.id+':1@'+z.node]?.v;return v===undefined?null:v};
+const splOut=z=>{if(!lastSpl(z))return null;const a=[];for(let j=1;j<=(z.u?2:1);j++){const v=LV[z.id+':'+j+'@'+z.node]?.v;if(v!==undefined)a.push(v)}return a.length?a:null};
 const oltOf=id=>S.cables.filter(x=>x.olt&&x.a===id).map(c=>({id:c.id,name:c.name,pons:c.pons.map(p=>({name:p.name,pw:p.pw}))}));
 function oltCheck(id,json){const L=JSON.parse(json||'[]');for(const c of id?S.cables.filter(x=>x.olt&&x.a===id):[]){const t=L.find(x=>x.id===c.id),keep=t?(t.pons||[]).length:0;for(let i=keep+1;i<=c.n;i++){const k=c.id+':'+i;if(S.notes[k]||S.links.some(l=>l.a===k||l.b===k))return c.name+': PON '+i+' используется в разварке. Сначала разорвите сварку.'}}return''}
 function syncOlt(id,json){const L=JSON.parse(json||'[]');
@@ -74,7 +78,7 @@ for(let i=1;i<=c.n;i++)c.f[i]={c:5,d:''}})}
 function buildLevels(){LV={};const C=CFG(),put=(k,n,v,p)=>{const key=k+'@'+n;if(LV[key]&&LV[key].v>=v)return false;LV[key]={v,pon:p};return true};
 const arrive=(k,n,v,p)=>{if(!put(k,n,v,p))return;for(const l of S.links){if(l.node!==n)continue;const q=l.a===k?l.b:l.b===k?l.a:null;if(q)link(q,n,v-C.spl,p)}};
 const link=(q,n,v,p)=>{const[id,i]=q.split(':'),c=cable(id),z=S.spl.find(o=>o.id===id);
-if(z){if(+i)return;put(q,n,v,p);for(let j=1;j<=z.n;j++)arrive(id+':'+j,n,v-LOSS[z.n],p);return}
+if(z){if(+i)return;put(q,n,v,p);for(let j=1;j<=z.n;j++)arrive(id+':'+j,n,v-splLoss(z,j),p);return}
 if(c&&c.kind!=='odf'){if(!put(q,n,v,p))return;const o=c.a===n?c.b:c.a;if(!o)return;arrive(q,o,v-C.att*total(c)/1000,p);return}
 arrive(q,n,v,p)};
 for(const c of S.cables)if(c.olt)c.pons.forEach((o,j)=>{const v=parseFloat(o.pw);if(!isNaN(v))arrive(c.id+':'+(j+1),c.a,v-C.conn,o.name)})}
@@ -93,7 +97,7 @@ const ll=o=>o&&o.lat&&o.lng?[+o.lat,+o.lng]:null,path=c=>[ll(node(c.a)),...(c.pt
 const dist=(a,b)=>{const r=Math.PI/180;return 6371000*Math.hypot((b[1]-a[1])*r*Math.cos((a[0]+b[0])*r/2),(b[0]-a[0])*r)};
 const len=c=>Math.round(path(c).reduce((t,p,i,a)=>i?t+dist(a[i-1],p):0,0)),total=c=>len(c)+(+c.ra||0)+(+c.rb||0);
 const sw=s=>`<span class="sw" style="background:${s.d?`repeating-linear-gradient(90deg,${s.d==='k'?'#000':'#fff'} 0 4px,transparent 4px 10px),`:''}${COL[s.c]}"></span>`;
-const pname=k=>{const[id,i]=k.split(':'),c=cable(id);if(c)return c.olt?`${c.name} · ${c.pons[i-1]?.name||'PON '+i}`:`${c.name}, ${c.kind==='odf'?'порт':'вол.'} ${i}`;const s=S.spl.find(x=>x.id===id);return s?`PLC 1x${s.n} ${+i?'OUT '+i:'IN'}`:'?'};
+const pname=k=>{const[id,i]=k.split(':'),c=cable(id);if(c)return c.olt?`${c.name} · ${c.pons[i-1]?.name||'PON '+i}`:`${c.name}, ${c.kind==='odf'?'порт':'вол.'} ${i}`;const s=S.spl.find(x=>x.id===id);return s?`PLC ${splName(s)} ${+i?'OUT '+i:'IN'}`:'?'};
 const stl=k=>{const[id,i]=k.split(':'),c=cable(id);return c?style(c,+i):{c:5,d:''}};
 const folded=new Set;
 const cdb=new Promise(ok=>{const r=indexedDB.open('vols-cache',1);r.onupgradeneeded=()=>r.result.createObjectStore('c');r.onsuccess=()=>ok(r.result);r.onerror=()=>ok(null)});
@@ -154,9 +158,9 @@ const colName=o=>CN[o.c]+(o.d?' + '+(o.d==='k'?'чёрный':'белый')+' п
 const row=(k,label,lv)=>{const l=linksAt(cur,k),n=notes(k),lvv=LV[k+'@'+cur],oc=cable(k.split(':')[0]),lt=lvv&&!(oc&&oc.olt)?` <small>${lvTxt(lvv.v)}</small>`:'';return`<div class="f"><button data-a="tap" data-v="${esc(k)}" class="${sel===k?'sel':''}">${label}${lt||(lv?` <small>${lv}</small>`:'')}<br><small>${l?'↔ '+esc(pname(l.a===k?l.b:l.a)+dest(l.a===k?l.b:l.a)):'свободно'}${n?' · ℹ '+esc(n):''}</small></button><button data-a="port" data-v="${esc(k)}">✎</button></div>`};
 function side(x){const r={},h={L:0,R:0},fix=c=>c.side[cur]||(c.kind==='odf'?'R':'');for(const c of cabs(cur))if(fix(c)){r[c.id]=fix(c);h[r[c.id]]+=c.n+2}for(const c of cabs(cur))if(!r[c.id]){r[c.id]=h.L<=h.R?'L':'R';h[r[c.id]]+=c.n+2}return r[x.id]}
 const spls=()=>S.spl.filter(s=>s.node===cur);
-const splBar=()=>`<div class="r tb"><button data-a="full" data-v="">Объект</button>${node(cur).type==='u'?'<button data-a="addo">+ ODF</button><button data-a="olta">+ OLT</button>':''}<button data-a="adds">+ Делитель</button><button data-a="foldall">Свернуть всё</button><span class="pair"><button data-a="sundo">↶ Назад</button><button data-a="sredo">↷ Вперёд</button></span></div>`;
+const splBar=()=>`<div class="r tb"><button data-a="full" data-v="">Объект</button>${node(cur).type==='u'?'<button data-a="addo">+ ODF</button><button data-a="olta">+ OLT</button>':''}<button data-a="adds">+ Делитель</button><button data-a="addu">+ Асимм.</button><button data-a="foldall">Свернуть всё</button><span class="pair"><button data-a="sundo">↶ Назад</button><button data-a="sredo">↷ Вперёд</button></span></div>`;
 const tbar=f=>`<div class="r tb"><button data-a="full" data-v="" class="${f?'':'sel'}">Муфта / узел</button><button data-a="full" data-v="1" class="${f?'sel':''}">Вся сеть</button><button data-a="png">PNG</button><button data-a="fit">Показать всё</button></div>`;
-function splice(){return cabs(cur).map(c=>{const o=c.kind!=='odf'&&other(c,cur);return`<div class="c"><div class="r">${fb(c.id)}<b>${esc(c.name)}</b>${c.olt||/\d+ вол/.test(c.name)?'':` <small>${fiberInfo(c)}</small>`}<button data-a="cab" data-v="${esc(c.id)}">✎</button>${c.olt?`<button data-a="pona" data-v="${esc(c.id)}">+ PON</button>`:''}${o?`<button data-a="go" data-v="${esc(o.id)}">${esc(o.name)} →</button>`:c.kind==='odf'?'':'<small>обрыв</small>'}</div>`+(folded.has(c.id)?used(c.id):Array.from({length:c.n},(_,i)=>(per(c)&&i%per(c)===0?`<div>${sw({c:c.mods[i/per(c)],d:''})}Модуль ${i/per(c)+1}</div>`:'')+row(c.id+':'+(i+1),c.olt?sw(style(c,i+1))+esc(c.pons[i]?.name||'PON '+(i+1))+' <small>'+(isNaN(parseFloat(c.pons[i]?.pw))?'мощность не задана':'выход '+parseFloat(c.pons[i].pw).toFixed(1)+' дБм')+'</small>':sw(style(c,i+1))+(i+1)+' <small>'+colName(style(c,i+1))+'</small>')).join(''))+'</div>'}).join('')+spls().map(s=>`<div class="c"><div class="r">${fb(s.id)}<b>PLC 1x${+s.n}</b><button data-a="spl" data-v="${esc(s.id)}">✎</button> ${esc(s.name||'')}${(o=>o===null?'':` <small>вых. ${lvTxt(o)}</small>`)(splOut(s))}</div>`+(folded.has(s.id)?used(s.id):row(s.id+':0',sw(stl(s.id+':0'))+'IN')+Array.from({length:s.n},(_,i)=>row(s.id+':'+(i+1),sw(stl(s.id+':'+(i+1)))+'OUT '+(i+1))).join(''))+'</div>').join('')}
+function splice(){return cabs(cur).map(c=>{const o=c.kind!=='odf'&&other(c,cur);return`<div class="c"><div class="r">${fb(c.id)}<b>${esc(c.name)}</b>${c.olt||/\d+ вол/.test(c.name)?'':` <small>${fiberInfo(c)}</small>`}<button data-a="cab" data-v="${esc(c.id)}">✎</button>${c.olt?`<button data-a="pona" data-v="${esc(c.id)}">+ PON</button>`:''}${o?`<button data-a="go" data-v="${esc(o.id)}">${esc(o.name)} →</button>`:c.kind==='odf'?'':'<small>обрыв</small>'}</div>`+(folded.has(c.id)?used(c.id):Array.from({length:c.n},(_,i)=>(per(c)&&i%per(c)===0?`<div>${sw({c:c.mods[i/per(c)],d:''})}Модуль ${i/per(c)+1}</div>`:'')+row(c.id+':'+(i+1),c.olt?sw(style(c,i+1))+esc(c.pons[i]?.name||'PON '+(i+1))+' <small>'+(isNaN(parseFloat(c.pons[i]?.pw))?'мощность не задана':'выход '+parseFloat(c.pons[i].pw).toFixed(1)+' дБм')+'</small>':sw(style(c,i+1))+(i+1)+' <small>'+colName(style(c,i+1))+'</small>')).join(''))+'</div>'}).join('')+spls().map(s=>`<div class="c"><div class="r">${fb(s.id)}<b>PLC ${splName(s)}</b><button data-a="spl" data-v="${esc(s.id)}">✎</button> ${esc(s.name||'')}${(o=>o===null?'':` <small>вых. ${o.map((v,i)=>(s.u?uShare(s,i+1)+'%: ':'')+lvTxt(v)).join(' / ')}</small>`)(splOut(s))}</div>`+(folded.has(s.id)?used(s.id):row(s.id+':0',sw(stl(s.id+':0'))+'IN')+Array.from({length:s.n},(_,i)=>row(s.id+':'+(i+1),sw(stl(s.id+':'+(i+1)))+'OUT '+(i+1)+(s.u?' · '+uShare(s,i+1)+'%':''))).join(''))+'</div>').join('')}
 const fb=id=>`<button data-a="fold" data-v="${esc(id)}">${folded.has(id)?'▸':'▾'}</button>`;
 const used=id=>`<small>Занято: ${S.links.filter(l=>l.node===cur&&[l.a,l.b].some(k=>k.startsWith(id+':'))).length}</small>`;
 
@@ -200,8 +204,8 @@ id0=id;const nL=need(sides[0]),nR=need(sides[1]),zi=zinfo(id),K=zi.K,gw=zi.gw,Z=
 const cx0=[],gs=[zx0];{let x=zx0+gw[0];for(let c=0;c<K;c++){cx0[c]=x;gs[c+1]=x+36;x+=36+gw[c+1]}}
 const cx=z=>cx0[lv(z)],ht=z=>z.n*8+6,T={},set=(z,t)=>{T[z.id]=t;P[id+'|'+z.id+':0']={x:cx(z),y:t+ht(z)/2,dir:-1};for(let i=1;i<=z.n;i++)P[id+'|'+z.id+':'+i]={x:cx(z)+36,y:t+8*i-1,dir:1}};
 const curY=Array(max+1).fill(Math.max(...end)+24);for(const z of [...sps].sort((a,b)=>lv(a)-lv(b)||cmp(rank(a.id+':0'),rank(b.id+':0')))){set(z,curY[lv(z)]);curY[lv(z)]+=ht(z)+14}
-let bottom=Math.max(...end);for(const z of sps){const t=T[z.id],x=cx(z);bg2+=`<rect x="${x}" y="${t}" width="36" height="${ht(z)}" rx="4" fill="#4a90b0" fill-opacity=".22" stroke="#8ab" stroke-opacity=".6"/>`;text(x+2,t-3,'1x'+z.n,0,'#fff','',8);{const o=splOut(z);if(o!==null)text(x+8+('1x'+z.n).length*5,t-3,o.toFixed(1)+' дБм',0,lvCol(o),'',8)}
-for(let i=0;i<=z.n;i++){const q=P[id+'|'+z.id+':'+i];port(id,z.id+':'+i,q.x,q.y,q.dir);if(i)text(x+31,q.y+2.5,''+i,1,'#fff',z.id+':'+i,7)}bottom=Math.max(bottom,t+ht(z)+10)}
+let bottom=Math.max(...end);for(const z of sps){const t=T[z.id],x=cx(z);bg2+=`<rect x="${x}" y="${t}" width="36" height="${ht(z)}" rx="4" fill="#4a90b0" fill-opacity=".22" stroke="#8ab" stroke-opacity=".6"/>`;text(x+2,t-3,splName(z),0,'#fff','',8);{const o=splOut(z);if(o!==null)text(x+8+splName(z).length*5,t-3,o.map(v=>v.toFixed(1)).join(' / ')+' дБм',0,lvCol(Math.min(...o)),'',8)}
+for(let i=0;i<=z.n;i++){const q=P[id+'|'+z.id+':'+i];port(id,z.id+':'+i,q.x,q.y,q.dir);if(i)text(x+31,q.y+2.5,z.u?uShare(z,i)+'%':''+i,1,'#fff',z.id+':'+i,7)}bottom=Math.max(bottom,t+ht(z)+10)}
 let cntB=0;const grp=Array.from({length:K+1},()=>[]),str=[];
 for(const l of L){let a=P[id+'|'+l.a],b=P[id+'|'+l.b],ka=l.a,kb=l.b;if(!a||!b)continue;if(a.x>b.x){[a,b]=[b,a];[ka,kb]=[kb,ka]}const it={a,b,ka,kb};if(a.cab&&b.cab&&a.y===b.y)str.push(it);else grp[gapOf(l,I[id],K,zi.sm)].push(it)}
 const orth=(it,x,st,off)=>{const{a,b,ka,kb}=it,sg=b.x>x?1:-1,d2=st?`M${x} ${a.y}H${b.x}`:off&&Math.abs(b.x-x)>20?`M${x} ${a.y}V${b.y+5}H${b.x-9*sg}V${b.y}H${b.x}`:`M${x} ${a.y}V${b.y}H${b.x}`;cntB++;netCnt++;ln+=orthSvg(ka,kb,`M${a.x} ${a.y}H${x}`,d2,[x,a.y])};
@@ -277,13 +281,13 @@ const cfold=new Set,fh=(k,t)=>`<div class="r"><button data-a="cf" data-v="${k}">
 function cablesView(){const L=S.cables.filter(c=>c.kind!=='odf'),T=S.types||[];
 return fh('l',`Проложенные кабели (${L.length})`)+(cfold.has('l')?'':L.map(c=>`<div class="c f"><button data-a="ce" data-v="${esc(c.id)}">✎ <b>${esc(c.name)}</b><br><small>${esc([c.mark,c.n+' вол.',(node(c.a)?.name||'?')+' → '+(c.b?node(c.b)?.name:'обрыв'),len(c)+' м, с запасами '+total(c)+' м'].filter(Boolean).join(' · '))}</small></button></div>`).join('')||'<p>Кабелей нет. Проложите их на карте.</p>')+fh('t',`Сохранённые кабели (${T.length})`)+`<button data-a="ty" data-v="">+ Создать кабель</button>`+(cfold.has('t')?'':T.map((t,i)=>`<div class="c f"><button data-a="ty" data-v="${i}">✎ ${esc(t.mark||'без марки')}<br><small>${+t.n} вол., модулей ${t.mods.length}</small></button></div>`).join(''))}
 function editType(t){const o=t||{mark:'',n:8,preset:'iec',mods:[]};form('Марка кабеля',[['mark','Марка кабеля',o.mark],['n','Волокон',o.n,[1,2,4,8,12,16,24,32,48,64,96].map(x=>[x,x])],['cols','',(o.cols||[]).join()],['preset','Маркировка волокон',o.preset,[['iec','IEC 60304'],['sng','СНГ/ОКС'],['none','Пустая']]],['mods','',o.mods.join()]],r=>{const d={mark:r.mark,n:+r.n,preset:r.preset,mods:r.mods?r.mods.split(',').map(Number):[],cols:r.cols?r.cols.split(','):[]};if(t)Object.assign(t,d);else(S.types||(S.types=[])).push(d)},t&&(()=>{S.types=S.types.filter(x=>x!==t)}));colsUI(o)}
-function editSplitter(s){const K=i=>s.id+':'+i;form('Сплиттер 1x'+s.n,[['name','Название (необязательно)',s.name||''],['n','Тип',s.n,Object.keys(LOSS).map(x=>[x,'1x'+x])]],r=>{const n=+r.n,used=[];for(let i=1;i<=s.n;i++)if(S.notes[K(i)]||S.links.some(l=>l.a===K(i)||l.b===K(i)))used.push(i);
+function editSplitter(s){if(s.u)return form('Делитель '+splName(s),[['name','Название (необязательно)',s.name||''],['u','Соотношение, % (OUT 1 / OUT 2)',s.u,UNEQ.map(u=>[u,u+'/'+(100-u)])]],r=>{s.name=r.name;s.u=+r.u},()=>{dropPorts(s.id);S.spl=S.spl.filter(x=>x!==s)});const K=i=>s.id+':'+i;form('Сплиттер 1x'+s.n,[['name','Название (необязательно)',s.name||''],['n','Тип',s.n,Object.keys(LOSS).map(x=>[x,'1x'+x])]],r=>{const n=+r.n,used=[];for(let i=1;i<=s.n;i++)if(S.notes[K(i)]||S.links.some(l=>l.a===K(i)||l.b===K(i)))used.push(i);
 if(used.length>n){alert(`Нельзя: занято выходов ${used.length}, а у 1x${n} их ${n}. Освободите лишние.`);return false}
 const free=[];for(let i=1;i<=n;i++)if(!used.includes(i))free.push(i);const move=used.filter(i=>i>n).map((i,j)=>[i,free[j]]);
 if(move.length&&!confirm('Вы уверены? Выходы будут перенесены: '+move.map(([a,b])=>'OUT '+a+' → OUT '+b).join(', ')))return false;
 for(const[a,b]of move){for(const l of S.links){if(l.a===K(a))l.a=K(b);if(l.b===K(a))l.b=K(b)}if(S.notes[K(a)]){S.notes[K(b)]=S.notes[K(a)];delete S.notes[K(a)]}}
 s.n=n;s.name=r.name},()=>{dropPorts(s.id);S.spl=S.spl.filter(x=>x!==s)})}
-const APP_VER='20.12.2026 - v5';
+const APP_VER='20.12.2026 - v6';
 const HELP=`<h3>Справка</h3>
 <div class="c"><b>Порядок работы</b><ol>
 <li>В разделе «Кабели» создайте марки кабелей: число волокон, маркировка, модули, цвета.</li>
@@ -305,7 +309,7 @@ const HELP=`<h3>Справка</h3>
 <details><summary class="btn">Разварка</summary><div class="c">
 Выберите объект кнопкой «Объект» (или «Открыть» в меню маркера на карте). Для сварки нажмите на одно волокно, затем на второе или на порт делителя.<br>
 Кнопка ✎ у волокна: цвет, пунктир, заметка, разрыв сварки. Заметка показывается по всей трассе волокна через несколько муфт.<br>
-«+ Делитель» добавляет 1x2…1x32. У делителя ✎ меняет тип без потери сварок, если занятые выходы помещаются в новый тип, и позволяет удалить. «+ ODF» есть только в узлах связи. Если у узла указан входной уровень (дБм), у выходов делителей виден расчётный сигнал.<br>
+«+ Делитель» добавляет 1x2…1x32. «+ Асимм.» добавляет асимметричный делитель 5/95, 10/90 … 45/55: OUT 1 — меньшая доля, OUT 2 — большая; потери считаются как идеальные по доле плюс 0,5 дБ. Соотношение меняется через ✎ без потери сварок. У делителя ✎ меняет тип без потери сварок, если занятые выходы помещаются в новый тип, и позволяет удалить. «+ ODF» есть только в узлах связи. Если у узла указан входной уровень (дБм), у выходов делителей виден расчётный сигнал.<br>
 «↶ Назад» и «↷ Вперёд» отменяют и возвращают правки разварки с подтверждением. Кабели и делители сворачиваются кнопкой ▾.</div></details>
 <details><summary class="btn">2D-Схема</summary><div class="c">
 Открывается со всей сетью. «Муфта / узел» открывает список объектов, из которого выбирается одна муфта.<br>
@@ -352,7 +356,7 @@ else if(a==='find'){const n=node(v),g=ll(n);if(map&&g){q='';$('#q').value='';lis
 else if(a==='att'){attId=v;add='att';knee=''}else if(a==='brk'){const d=S.draft;if(!d?.route.length)return alert('Поставьте хотя бы одну точку');cur=d.from;return editCable(null,'c','',d.route,()=>{delete S.draft;add=''})}else if(a==='pgps')return gpsPoint();else if(a==='here'){if(!map||!add)return;const c=map.getCenter().wrap();return place(c.lat,c.lng)}else if(a==='undo'){if(!S.draft)return;S.draft.route.pop();await save()}else if(a==='go'){cur=v;tab=2;sel=null;scrollTo(0,0)}
 else if(a==='new')return editNode();else if(a==='edit')return editNode(node(v));else if(a==='tap')return tap(v);else if(a==='port')return editPort(v);
 else if(a==='addc'||a==='addo')return editCable(null,a==='addo'?'odf':'c');else if(a==='cab')return editCable(cable(v));
-else if(a==='adds')return form('Сплиттер',[['n','Тип',8,Object.keys(LOSS).map(x=>[x,'1x'+x])]],r=>{S.spl.push({id:uid(),node:cur,n:+r.n})});
+else if(a==='addu')return form('Асимметричный делитель',[['u','Соотношение, % (OUT 1 / OUT 2)',20,UNEQ.map(u=>[u,u+'/'+(100-u)])]],r=>{S.spl.push({id:uid(),node:cur,n:2,u:+r.u})});else if(a==='adds')return form('Сплиттер',[['n','Тип',8,Object.keys(LOSS).map(x=>[x,'1x'+x])]],r=>{S.spl.push({id:uid(),node:cur,n:+r.n})});
 else if(a==='spl')return editSplitter(S.spl.find(x=>x.id===v));else if(a==='ty')return editType(v===''?null:S.types[+v]);
 else if(a==='pona'){const c=cable(v);if(c&&c.olt){c.n++;c.pons.push({name:'PON '+c.n,pw:c.pons.length?c.pons[c.pons.length-1].pw:'3'});c.f[c.n]={c:5,d:''};await save()}}else if(a==='olta'){let k=1;while(S.cables.some(x=>x.olt&&x.a===cur&&x.name==='OLT '+k))k++;S.cables.push({id:uid(),kind:'odf',olt:true,a:cur,b:'',n:1,preset:'none',mods:[],cols:[],f:{1:{c:5,d:''}},side:{},pts:[],name:'OLT '+k,pons:[{name:'PON 1',pw:'3'}]});await save()}
 else if(a==='side'){const c=cable(v);c.side[cur]=side(c)==='L'?'R':'L';await save()}
