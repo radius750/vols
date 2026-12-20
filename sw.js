@@ -2,7 +2,7 @@
 // Своё (тот же адрес): сначала сеть, при её отсутствии кеш, поэтому обновления приходят сами.
 // Карты и библиотека Leaflet кешируются самим приложением (IndexedDB), сюда не вмешиваемся.
 const CACHE='vols-shell-v1';
-const SHELL=['./','index.html','manifest.json','icon-192.png','icon-512.png'];
+const SHELL=['./','index.html','manifest.json','icon-192.png','icon-512.png','icon-maskable-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==CACHE).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{
