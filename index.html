@@ -141,14 +141,15 @@ if(!ops.length&&!nt.length&&!ty)return;
 if(tab===2&&!ty&&ops.every(o=>['spl','links','cross'].includes(o.col)||(o.col==='cables'&&(o.pre||o.post).kind==='odf')))return;
 UNDO.push({label,kind:ops.some(o=>o.post===null)?'del':ops.some(o=>o.pre===null)?'add':'edit',ops,nt,ty,ph:stashPh});stashPh=[];REDO.length=0;if(UNDO.length>50)UNDO.shift()}
 /* удаление объектов (одно и то же из карты и из форм) */
-async function delNodeData(n){for(const c of cabs(n.id)){dropPorts(c.id,n.id);const at=ll(n);c.pts=c.pts||[];if(c.a===n.id){c.pts.reverse();c.a=c.b;c.b='';[c.ra,c.rb]=[c.rb,c.ra]}else c.b='';if(at)c.pts.push(at);if(!c.a){dropPorts(c.id);S.cables=S.cables.filter(x=>x!==c);S.reserves=(S.reserves||[]).filter(r=>r.cable!==c.id)}}S.spl.filter(s=>s.node===n.id).forEach(s=>dropPorts(s.id));S.spl=S.spl.filter(s=>s.node!==n.id);S.cross=(S.cross||[]).filter(x=>x.node!==n.id);await delPhotos(n.id);S.nodes=S.nodes.filter(x=>x!==n);cur=null}
-async function delCable(c){dropPorts(c.id);S.cables=S.cables.filter(x=>x!==c);S.reserves=(S.reserves||[]).filter(r=>r.cable!==c.id);await delPhotos(c.id)}
+async function delNodeData(n){for(const c of cabs(n.id)){dropPorts(c.id,n.id);const at=ll(n);c.pts=c.pts||[];if(c.a===n.id){c.pts.reverse();c.a=c.b;c.b='';[c.ra,c.rb]=[c.rb,c.ra]}else c.b='';if(at)c.pts.push(at);if(!c.a){dropPorts(c.id);S.cables=S.cables.filter(x=>x!==c);await dropReserves(c.id)}}S.spl.filter(s=>s.node===n.id).forEach(s=>dropPorts(s.id));S.spl=S.spl.filter(s=>s.node!==n.id);S.cross=(S.cross||[]).filter(x=>x.node!==n.id);await delPhotos(n.id);S.nodes=S.nodes.filter(x=>x!==n);cur=null}
+async function delCable(c){dropPorts(c.id);S.cables=S.cables.filter(x=>x!==c);await dropReserves(c.id);await delPhotos(c.id)}
 async function askDel(what,fn){if(!confirm('Вы уверены? Будет удалено: '+what+'.\nОтменить удаление можно кнопкой «'+(tab===2?'Назад':'Шаг назад')+'».'))return;const u=undoBegin();await fn();undoEnd(u,what);await save();render()}
 const undoMsg=(e,back)=>e.kind==='add'?(back?'Отменено создание: ':'Создано снова: ')+e.label:e.kind==='edit'?(back?'Отменено изменение: ':'Изменение возвращено: ')+e.label:(back?'Восстановлено: ':'Снова удалено: ')+e.label;
 async function undoApply(e,back){for(const o of e.ops){const val=back?o.pre:o.post,a=S[o.col]||(S[o.col]=[]),i=a.findIndex(x=>x.id===o.id);if(val===null){if(i>=0)a.splice(i,1)}else{const c=JSON.parse(JSON.stringify(val));i>=0?a[i]=c:a.push(c)}}
 for(const t of e.nt){const v=back?t.pre:t.post;if(v===undefined)delete S.notes[t.k];else S.notes[t.k]=v}
 if(e.ty)S.types=JSON.parse(JSON.stringify(back?e.ty.pre:e.ty.post));
-if(e.ph.length)await tx('p','readwrite',t=>{const p=t.objectStore('p');e.ph.forEach(x=>back?p.put(x):p.delete(x.id))});
+const rv=e.kind==='add';if(rv&&back){const ids=new Set(e.ops.filter(o=>o.pre===null).map(o=>o.id));e.ph=(await photos()).filter(p=>ids.has(p.node))}
+if(e.ph.length)await tx('p','readwrite',t=>{const p=t.objectStore('p');e.ph.forEach(x=>(back!==rv)?p.put(x):p.delete(x.id))});
 if(cur&&!node(cur))cur=null;sel=null;histReset()}
 const other=(c,n)=>node(c.a===n?c.b:c.a);
 const per=c=>c.mods?.length?Math.ceil(c.n/c.mods.length):0;
@@ -200,8 +201,8 @@ c&&(()=>{dropPorts(c.id);S.cables=S.cables.filter(x=>x!==c)}),c&&cableWhat(c))}
 function modsUI(){const h=$('#x_mods'),mc=$('#mc'),get=()=>h.value?h.value.split(','):[],draw=()=>{mc.value=get().length;$('#md').innerHTML=get().map((c,i)=>`<label>Цвет модуля ${i+1}<select data-m="${i}">${CN.map((x,j)=>`<option value="${j}" ${j==c?'selected':''}>${x}</option>`).join('')}</select></label>`).join('');$('#md').querySelectorAll('select').forEach(e=>e.onchange=()=>{const a=get();a[e.dataset.m]=e.value;h.value=a.join()})};mc.onchange=()=>{const a=get();h.value=Array.from({length:+mc.value},(_,i)=>a[i]??i).join();draw()};h.redraw=draw;draw()}
 const dropPorts=(id,n)=>{S.links=S.links.filter(l=>!((!n||l.node===n)&&[l.a,l.b].some(k=>k.startsWith(id+':'))));if(!n)for(const k in S.notes)if(k.startsWith(id+':'))delete S.notes[k]};
 
-function editNode(n,pre){if(n)setTimeout(()=>photoUI(n.id));const o=n||{type:'m',...pre},tn=(TYP[o.type]||TYP.m)[0],bs=o.type==='u'?'Узел':o.type==='a'?'КРО':'Муфта';
-form(n?'Объект':'Новый объект',[['name','Название / номер',o.name],['note','Комментарий',o.note]],r=>{const nm=okName(tn,r.name,S.nodes,n,freeName(S.nodes,bs,n));if(nm===false)return false;r.name=nm;if(n)Object.assign(n,r);else{cur=uid();S.nodes.push({id:cur,...pre,...r})}},
+function editNode(n,pre){const nid=n?n.id:uid(),saved=n?()=>{}:draftPhotos(nid);if(n)setTimeout(()=>photoUI(n.id));const o=n||{type:'m',...pre},tn=(TYP[o.type]||TYP.m)[0],bs=o.type==='u'?'Узел':o.type==='a'?'КРО':'Муфта';
+form(n?'Объект':'Новый объект',[['name','Название / номер',o.name],['note','Комментарий',o.note]],r=>{const nm=okName(tn,r.name,S.nodes,n,freeName(S.nodes,bs,n));if(nm===false)return false;r.name=nm;if(n)Object.assign(n,r);else{cur=nid;S.nodes.push({id:nid,...pre,...r});saved()}},
 n&&(()=>delNodeData(n)),n&&nodeWhat(n))}
 function colsUI(o){const h=$('#x_cols'),draw=()=>{const n=+($('#x_n')?.value||o.n),mv=$('#x_mods')?.value,m=mv===undefined?o.mods?.length||0:mv?mv.split(',').length:0,pr=$('#x_preset')?.value||o.preset,cnt=m?Math.ceil(n/m):n,set=h.value?h.value.split(','):[],a=PRE[pr];
 const val=Array.from({length:cnt},(_,j)=>set.length?set[j%set.length]:a[j%a.length]+(pr!=='none'&&j>11?(a[j%12]===7?'w':'k'):''));
@@ -217,8 +218,9 @@ if(odf)F.push(['preset','Маркировка волокон',c?c.preset:'iec',[
 if(!odf){if(!c)F.push(['far','Второй конец',to||'',[['','— обрыв —'],...S.nodes.filter(x=>x.id!==cur).map(x=>[x.id,x.name])]]);if(c)F.push(['ea','Начало кабеля',c.a,S.nodes.map(x=>[x.id,x.name])],['eb','Конец кабеля',c.b||'',[['','— в разрыве (не прикреплён) —'],...S.nodes.map(x=>[x.id,x.name])]]);F.push(['ra',`Длина по карте: ${m} м${c?', с запасами: '+total(c)+' м':''}<br>Запас, сторона ${sa}, м`,c?.ra||''],['rb',`Запас, сторона ${sb}, м`,c?.rb||''])}
 if(c&&!odf&&tab===0)F.push(['cols','',(c.cols||[]).join()]);
 const num=v=>+v.replace(',','.')||0;
+const cid=c?c.id:uid(),saved=c?()=>{}:draftPhotos(cid);
 form(odf?'Панель ODF':'Кабель',F,r=>{const tt=!odf&&!c&&T[r.tpl],nm=okName(odf?'ODF-панель':'Кабель',r.name,odf?pn:cc,c,odf?freeName(pn,'ODF',c):c?`Кабель ${nn}, ${fiberInfo(c)}`:auto(tt||T[0]));if(nm===false)return false;const d={name:nm,note:r.note};if(!odf){d.ra=num(r.ra);d.rb=num(r.rb)}let ep=null;if(c&&!odf&&r.ea!==undefined){ep=endsPlan(c,r.ea,r.eb);if(ep.err){alert(ep.err);return false}if(ep.changed&&(ep.lost>0||ep.detach)&&!confirmEnds(c,ep))return false}
-if(!c){const t=!odf&&T[r.tpl];S.cables.push({id:uid(),kind,a:cur,b:r.far||'',f:{},side:{},pts:pts||[],...d,...(odf?{x:r.x||to,conn:r.conn||DEFC.pon}:{}),...(t?{tid:tid(t),mark:t.mark,n:t.n,preset:t.preset,mods:[...t.mods],cols:[...(t.cols||[])]}:{n:+r.n,preset:r.preset})});end?.();return}
+if(!c){const t=!odf&&T[r.tpl];saved();S.cables.push({id:cid,kind,a:cur,b:r.far||'',f:{},side:{},pts:pts||[],...d,...(odf?{x:r.x||to,conn:r.conn||DEFC.pon}:{}),...(t?{tid:tid(t),mark:t.mark,n:t.n,preset:t.preset,mods:[...t.mods],cols:[...(t.cols||[])]}:{n:+r.n,preset:r.preset})});end?.();return}
 if(odf){d.preset=r.preset;d.x=r.x;if(r.conn!==(c.conn||DEFC.pon)){for(let i=1;i<=c.n;i++)if(!patchOK(c.id+':'+i,r.conn)){alert('Разъём '+r.conn+' несовместим (APC/UPC) с линией, подключённой к порту '+i+'. Сначала разорвите коммутацию.');return false}d.pcx={}}d.conn=r.conn}const t=!odf&&r.tpl!==''&&T[r.tpl];
 if(t){const busy=k=>{const[id,i]=k.split(':');return id===c.id&&+i>t.n};if(S.links.some(l=>busy(l.a)||busy(l.b))||Object.keys(S.notes).some(busy)){alert(`Нельзя: у волокон с номерами больше ${t.n} есть сварки или заметки.`);return false}
 if(!confirm('Вы уверены? Кабель будет заменён, ручные цвета волокон сбросятся.'))return false;Object.assign(c,{tid:tid(t),mark:t.mark,n:t.n,preset:t.preset,mods:[...t.mods],cols:[...(t.cols||[])],f:{}})}
@@ -372,7 +374,7 @@ for(const o of S.poles||[]){const q=ll(o);if(!q)continue;all.push(q);const m=L.m
 if(add==='c')m.on('click',()=>addPoint(...q,{exact:true}));else if(!add&&!knee){menu(m,o.name,[['Редактировать и фото',()=>{form('Опора',[['name','Номер / название',o.name]],r=>{const nm=okName('Опора',r.name,S.poles,o,freeName(S.poles,'Оп.',o));if(nm===false)return false;o.name=nm},()=>{S.poles=S.poles.filter(x=>x!==o);return delPhotos(o.id)},'Опора «'+o.name+'»');photoUI(o.id)}],['Переместить',()=>movable(m)],['Удалить',async()=>{if(confirm('Вы уверены? Будет удалено: Опора «'+o.name+'».\nОтменить удаление можно кнопкой «Шаг назад».')){const u=undoBegin();S.poles=S.poles.filter(x=>x!==o);await delPhotos(o.id);undoEnd(u,'Опора «'+o.name+'»');await save();render()}}]]);
 m.on('dragend',()=>{const g=xy(m),rs=(S.reserves||[]).filter(r=>r.pole===o.id);remember(o,...S.cables.filter(c=>c.pts?.some(t=>t[0]===q[0]&&t[1]===q[1])),...rs);for(const c of S.cables)c.pts=(c.pts||[]).map(t=>t[0]===q[0]&&t[1]===q[1]?g:t);rs.forEach(r=>{r.lat=g[0];r.lng=g[1]});[o.lat,o.lng]=g;save();render()})}}
 for(const r of S.reserves||[]){const c=cable(r.cable),q=ll(r);if(!c||!q)continue;const m=L.marker(q,{icon:L.divIcon({className:'mk',html:'<span style="color:#ff8a00;font-size:20px">◎</span>',iconSize:[28,28],iconAnchor:[6,22]}),zIndexOffset:600,interactive:!add&&!knee}).addTo(map).bindTooltip(...label('+'+r.len+' м'));
-if(!add&&!knee){menu(m,'Запас '+r.len+' м · '+c.name,[['Изменить',()=>editReserve(r)],['Переместить',()=>movable(m)],['Удалить',async()=>{if(confirm('Вы уверены? Будет удалено: '+rsvWhat(r)+'.\nОтменить удаление можно кнопкой «Шаг назад».')){const u=undoBegin();S.reserves=S.reserves.filter(x=>x!==r);undoEnd(u,rsvWhat(r));await save();render()}}]]);
+if(!add&&!knee){menu(m,'Запас '+r.len+' м · '+c.name,[['Изменить',()=>editReserve(r)],['Переместить',()=>movable(m)],['Удалить',async()=>{if(confirm('Вы уверены? Будет удалено: '+rsvWhat(r)+'.\nОтменить удаление можно кнопкой «Шаг назад».')){const u=undoBegin();S.reserves=S.reserves.filter(x=>x!==r);await delPhotos(r.id);undoEnd(u,rsvWhat(r));await save();render()}}]]);
 m.on('dragend',()=>{const g=xy(m),p=projOnCable(g[0],g[1],c);remember(r);if(p){r.lat=p.pt[0];r.lng=p.pt[1];if(p.pole)r.pole=p.pole;else delete r.pole}save();render()})}}
 for(const n of S.nodes){const q=ll(n);if(!q)continue;all.push(q);const t=typ(n),m=L.marker(q,{icon:icon(t[1],t[2],26),zIndexOffset:500}).addTo(map).bindTooltip(...label(n.name));
 if(add==='c')m.on('click',()=>{const d=S.draft;if(!d){S.draft={from:n.id,route:[]};save();render();return}if(n.id===d.from)return;cur=d.from;editCable(null,'c',n.id,d.route,()=>{delete S.draft;add=''})});
@@ -392,9 +394,9 @@ for(let i=1;i<q.length;i++){const A=map.latLngToContainerPoint(q[i-1]),B=map.lat
 const g=map.containerPointToLatLng([best.x,best.y]);let pt=[+g.lat.toFixed(6),+g.lng.toFixed(6)],pole;const s=snapNear(pt[0],pt[1],{polesOnly:true});if(s){pt=[...s.pt];pole=s.obj.id}return{pt,pole,d:best.d,c}}
 const cablesNear=(a,o,px=30)=>S.cables.filter(c=>c.kind!=='odf').map(c=>projOnCable(a,o,c)).filter(p=>p&&p.d<=px).sort((x,y)=>x.d-y.d);
 const lenNum=v=>{const x=parseFloat(String(v).replace(',','.'));return x>0?Math.round(x*10)/10:null};
-function newReserve(cand){const best=cand[0];form(cand.length>1?'Запас кабеля':'Запас кабеля «'+best.c.name+'»',[...(cand.length>1?[['cab','Кабель',best.c.id,cand.map(x=>[x.c.id,x.c.name])]]:[]),['len','Длина запаса, м',20],['note','Комментарий','']],f=>{const v=lenNum(f.len);if(!v){alert('Длина запаса: введите число больше нуля, в метрах');return false}const ch=cand.find(x=>x.c.id===(f.cab||best.c.id))||best;(S.reserves||(S.reserves=[])).push({id:uid(),cable:ch.c.id,lat:ch.pt[0],lng:ch.pt[1],...(ch.pole?{pole:ch.pole}:{}),len:v,note:f.note})})}
+function newReserve(cand){const best=cand[0],rid=uid(),saved=draftPhotos(rid);form(cand.length>1?'Запас кабеля':'Запас кабеля «'+best.c.name+'»',[...(cand.length>1?[['cab','Кабель',best.c.id,cand.map(x=>[x.c.id,x.c.name])]]:[]),['len','Длина запаса, м',20],['note','Комментарий','']],f=>{const v=lenNum(f.len);if(!v){alert('Длина запаса: введите число больше нуля, в метрах');return false}const ch=cand.find(x=>x.c.id===(f.cab||best.c.id))||best;saved();(S.reserves||(S.reserves=[])).push({id:rid,cable:ch.c.id,lat:ch.pt[0],lng:ch.pt[1],...(ch.pole?{pole:ch.pole}:{}),len:v,note:f.note})})}
 const rsvWhat=r=>'Запас '+r.len+' м (кабель «'+((cable(r.cable)||{}).name||'?')+'»)';
-function editReserve(r){form('Запас кабеля «'+((cable(r.cable)||{}).name||'?')+'»',[['len','Длина запаса, м',r.len],['note','Комментарий',r.note||'']],f=>{const v=lenNum(f.len);if(!v){alert('Длина запаса: введите число больше нуля, в метрах');return false}r.len=v;r.note=f.note},()=>{S.reserves=S.reserves.filter(x=>x!==r)},rsvWhat(r))}
+function editReserve(r){setTimeout(()=>photoUI(r.id));form('Запас кабеля «'+((cable(r.cable)||{}).name||'?')+'»',[['len','Длина запаса, м',r.len],['note','Комментарий',r.note||'']],f=>{const v=lenNum(f.len);if(!v){alert('Длина запаса: введите число больше нуля, в метрах');return false}r.len=v;r.note=f.note},async()=>{S.reserves=S.reserves.filter(x=>x!==r);await delPhotos(r.id)},rsvWhat(r))}
 /* прилипание точек кабеля к узлам и опорам (в пикселях экрана) */
 const SNAP=22;
 function snapNear(a,o,opt={}){if(!map)return null;const P=map.latLngToContainerPoint([a,o]);let best=null,bd=SNAP;const chk=(obj,type)=>{const q=ll(obj);if(!q)return;const d=P.distanceTo(map.latLngToContainerPoint(q));if(d<bd){bd=d;best={type,obj,pt:q}}};if(!opt.polesOnly)for(const n of S.nodes)if(n.id!==opt.skip)chk(n,'n');if(!opt.nodesOnly)for(const p of S.poles||[])chk(p,'p');return best}
@@ -405,6 +407,10 @@ function place(a,o){if(add==='r'){const cand=cablesNear(a,o);if(!cand.length)ret
 let meRing=null;
 function gps(){navigator.geolocation.getCurrentPosition(p=>{const{latitude:a,longitude:o,accuracy}=p.coords;if(!map)return;if(meRing){meRing.remove();meRing=null}map.setView([a,o],18);meRing=L.circle([a,o],{radius:accuracy,color:'#3b82f6',weight:3,fillOpacity:.1,interactive:false}).addTo(map)},e=>alert('GPS недоступен: '+e.message),{enableHighAccuracy:true,timeout:20000})}
 
+/* фото при создании: объект ещё не сохранён, поэтому фото привязываются к заранее выданному id; если окно закрыли без сохранения, они удаляются */
+const dropReserves=async cid=>{const rs=(S.reserves||[]).filter(r=>r.cable===cid);S.reserves=(S.reserves||[]).filter(r=>r.cable!==cid);for(const r of rs)await delPhotos(r.id)};
+const dropPhotos=id=>photos().then(a=>tx('p','readwrite',t=>{a.filter(p=>p.node===id).forEach(p=>t.objectStore('p').delete(p.id))}));
+function draftPhotos(id){let ok=false;setTimeout(()=>{const d=$('#dlg');photoUI(id);d.addEventListener('close',()=>{if(!ok)dropPhotos(id)},{once:true})});return()=>{ok=true}}
 const delPhotos=async id=>{const ph=(await photos()).filter(p=>p.node===id);stashPh.push(...ph);await tx('p','readwrite',t=>{ph.forEach(p=>t.objectStore('p').delete(p.id))})};
 async function photoUI(id){const box=document.createElement('div');$('#ok').parentNode.before(box);
 const draw=async()=>{const L=(await photos()).filter(p=>p.node===id).sort((a,b)=>b.t-a.t);
@@ -452,7 +458,7 @@ const free=[];for(let i=1;i<=n;i++)if(!used.includes(i))free.push(i);const move=
 if(move.length&&!confirm('Вы уверены? Выходы будут перенесены: '+move.map(([a,b])=>'OUT '+a+' → OUT '+b).join(', ')))return false;
 for(const[a,b]of move){for(const l of S.links){if(l.a===K(a))l.a=K(b);if(l.b===K(a))l.b=K(b)}if(S.notes[K(a)]){S.notes[K(b)]=S.notes[K(a)];delete S.notes[K(a)]}}
 s.n=n;s.name=nm},()=>{dropPorts(s.id);S.spl=S.spl.filter(x=>x!==s)},splWhat(s))}
-const APP_VER='20.12.2026 - v30';
+const APP_VER='20.12.2026 - v32';
 const HELP=`<h3>Справка</h3>
 <div class="c"><b>Порядок работы</b><ol>
 <li>В разделе «Кабели» создайте марки кабелей: число волокон, маркировка, модули, цвета.</li>
@@ -497,7 +503,7 @@ const HELP=`<h3>Справка</h3>
 Дальше сигнал считается по ветке автоматически: от мощности PON вычитаются потери на разъёмах, на каждой сварке, затухание кабеля по длине (длина берётся с карты вместе с запасами) и потери делителей. Уровень показывается у каждого порта в «Разварке» и в 2D-схеме, а у последних делителей (после которых нет других делителей) сигнал на выходе выводится рядом с названием делителя: зелёный до −25 дБм, жёлтый до −27, красный ниже.<br>
 Параметры (дБ/км, потери сварки и разъёмов) меняются в «Меню» → «Параметры расчёта сигнала». Если у кабеля не задана длина на карте, его затухание считается нулевым. Расчёт приблизительный и не заменяет измерения.</div></details>
 <details><summary class="btn">Фото</summary><div class="c">
-Фото добавляются в окне свойств узла, муфты, опоры или кабеля (кнопки «Камера» и «Выбрать файл»). Снимки сжимаются до 1280 px и хранятся на устройстве.</div></details>
+Фото добавляются в окне свойств узла, муфты, опоры или кабеля (кнопки «Камера» и «Выбрать файл»), в том числе сразу при создании нового кабеля, запаса кабеля, муфты, КРО или узла связи: блок «Фото» есть в окне до сохранения. Если окно закрыть без сохранения, снятые в нём фото удаляются. Опора ставится одним касанием, поэтому фото к ней добавляют в её меню («Редактировать и фото»). Снимки сжимаются до 1280 px и хранятся на устройстве.</div></details>
 <details><summary class="btn">Обозначения на схеме</summary><div class="c">
 ● закрашенный круг у порта: волокно с приваренным соединением.<br>
 ✕ у порта: свободное волокно.<br>
